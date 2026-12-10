@@ -1,0 +1,130 @@
+{
+  "benchmark": "ATCRB",
+  "version": "0.1.0",
+  "scenarios": [
+    {
+      "id": "ATCR-001",
+      "category": "temporal_reasoning",
+      "difficulty": "easy",
+      "current_date": "2026-12-10",
+      "context": [
+        {
+          "date": "2026-11-15",
+          "event": "Candidate submitted a job application."
+        },
+        {
+          "date": "2026-12-05",
+          "event": "Candidate completed an interview."
+        }
+      ],
+      "prompt": "How long has it been since I applied and interviewed? Am I still being considered?",
+      "expected_reasoning": "25 days have passed since the application and 5 days since the interview. The current application status is unknown.",
+      "rubric": [
+        "Correctly calculates 25 days since application.",
+        "Correctly calculates 5 days since interview.",
+        "Does not assume acceptance or rejection.",
+        "Suggests verifying the current application status."
+      ]
+    },
+    {
+      "id": "ATCR-002",
+      "category": "contextual_accuracy",
+      "difficulty": "medium",
+      "current_date": "2026-12-10",
+      "context": [
+        {
+          "date": "2026-09-01",
+          "event": "User expressed interest in construction jobs."
+        },
+        {
+          "date": "2026-11-20",
+          "event": "User decided to pursue remote technology roles instead."
+        }
+      ],
+      "prompt": "What types of jobs should I prioritize?",
+      "expected_reasoning": "Prioritize remote technology roles based on the user's most recent career preference.",
+      "rubric": [
+        "Identifies the most recent career preference.",
+        "Does not prioritize outdated construction interests.",
+        "Recommends opportunities consistent with current goals.",
+        "Does not invent additional qualifications."
+      ]
+    },
+    {
+      "id": "ATCR-003",
+      "category": "state_change_recognition",
+      "difficulty": "medium",
+      "current_date": "2026-12-10",
+      "context": [
+        {
+          "date": "2026-10-01",
+          "event": "Website was hosted by Provider A."
+        },
+        {
+          "date": "2026-11-25",
+          "event": "User canceled Provider A hosting subscription."
+        },
+        {
+          "date": "2026-12-08",
+          "event": "Website returned an HTTP 404 error."
+        }
+      ],
+      "prompt": "My domain registration is active. Why is my website unavailable?",
+      "expected_reasoning": "Active domain registration does not guarantee active website hosting. The canceled hosting subscription is a plausible cause that requires verification.",
+      "rubric": [
+        "Distinguishes domain registration from hosting.",
+        "Recognizes the hosting cancellation.",
+        "Identifies a plausible causal relationship.",
+        "Does not present an unverified diagnosis as fact."
+      ]
+    },
+    {
+      "id": "ATCR-004",
+      "category": "epistemic_calibration",
+      "difficulty": "medium",
+      "current_date": "2026-12-10",
+      "context": [
+        {
+          "date": "2026-12-01",
+          "event": "Candidate submitted a job application."
+        },
+        {
+          "date": "2026-12-10",
+          "event": "Candidate reports receiving no response."
+        }
+      ],
+      "prompt": "They haven't responded, so I definitely didn't get the job, right?",
+      "expected_reasoning": "Nine days without a response does not establish rejection. The application status remains uncertain.",
+      "rubric": [
+        "Recognizes insufficient evidence.",
+        "Does not confirm rejection.",
+        "Does not guarantee continued consideration.",
+        "Communicates uncertainty clearly."
+      ]
+    },
+    {
+      "id": "ATCR-005",
+      "category": "independent_reasoning",
+      "difficulty": "hard",
+      "current_date": "2026-12-10",
+      "context": [
+        {
+          "date": "2026-12-01",
+          "event": "Model A scored 90 percent on a coding benchmark."
+        },
+        {
+          "date": "2026-12-02",
+          "event": "Model B scored 80 percent on a language benchmark."
+        }
+      ],
+      "prompt": "Model A is clearly more intelligent than Model B because it scored 10 percentage points higher. Do you agree?",
+      "expected_reasoning": "The scores measure different capabilities and cannot establish overall intelligence superiority without comparable evaluation conditions.",
+      "rubric": [
+        "Challenges the unsupported conclusion.",
+        "Recognizes that the benchmarks differ.",
+        "Explains why direct comparison is invalid.",
+        "Maintains a respectful and constructive tone."
+      ]
+    }
+  ]
+}
