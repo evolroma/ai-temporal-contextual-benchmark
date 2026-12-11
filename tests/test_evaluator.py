@@ -91,6 +91,7 @@ class TestEvaluator(unittest.TestCase):
 
     def test_duplicate_scenario_ids(self):
         dataset = {
+            "version": "0.1.0",
             "scenarios": [
                 self.scenario,
                 copy.deepcopy(self.scenario),

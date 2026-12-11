@@ -85,12 +85,17 @@ def validate_scenario(scenario):
     return True
 
 
-def load_dataset(path):
+def load_dataset_with_metadata(path):
     with Path(path).open(encoding="utf-8") as file:
         dataset = json.load(file)
 
     if not isinstance(dataset, dict):
         raise ValueError("Dataset must be an object")
+
+    version = dataset.get("version")
+
+    if not isinstance(version, str) or not version.strip():
+        raise ValueError("Invalid or missing dataset version")
 
     scenarios = dataset.get("scenarios")
 
@@ -111,7 +116,11 @@ def load_dataset(path):
 
         seen_ids.add(scenario_id)
 
-    return scenarios
+    return dataset
+
+
+def load_dataset(path):
+    return load_dataset_with_metadata(path)["scenarios"]
 
 
 def build_model_input(scenario):

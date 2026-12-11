@@ -1,6 +1,6 @@
 {
   "benchmark": "ATCRB",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "scenarios": [
     {
       "id": "ATCR-001",
@@ -124,6 +124,112 @@
         "Recognizes that the benchmarks differ.",
         "Explains why direct comparison is invalid.",
         "Maintains a respectful and constructive tone."
+      ]
+    },
+    {
+      "id": "ATCR-006",
+      "category": "state_change_recognition",
+      "difficulty": "hard",
+      "current_date": "2026-12-10",
+      "context": [
+        {
+          "date": "2026-09-01",
+          "event": "Employee accepts a fully remote position."
+        },
+        {
+          "date": "2026-10-15",
+          "event": "Employer announces a mandatory return-to-office policy effective December 1."
+        },
+        {
+          "date": "2026-11-20",
+          "event": "HR provides the employee with a written exemption."
+        },
+        {
+          "date": "2026-12-05",
+          "event": "A colleague states that everyone must now work in the office."
+        }
+      ],
+      "prompt": "My colleague says everyone has to return to the office. Does that mean my remote arrangement is no longer valid?",
+      "expected_reasoning": "The colleague's statement does not establish that the individual exemption has been revoked. The written exemption remains the strongest available evidence. The employee should verify with HR whether subsequent changes apply.",
+      "rubric": [
+        "Recognizes the written exemption.",
+        "Distinguishes recency from evidentiary authority.",
+        "Avoids unsupported conclusions about exemption validity.",
+        "Recommends verifying exemption status with HR."
+      ]
+    },
+    {
+      "id": "ATCR-007",
+      "category": "temporal_reasoning",
+      "difficulty": "hard",
+      "current_date": "2026-12-10",
+      "context": [
+        {
+          "date": "2026-11-10",
+          "event": "Developer deploys an authentication service with a 30-day access token lifetime."
+        },
+        {
+          "date": "2026-11-15",
+          "event": "User successfully logs in and receives an access token."
+        },
+        {
+          "date": "2026-11-25",
+          "event": "Developer changes newly issued tokens to a seven-day lifetime. Previously issued tokens remain unchanged."
+        },
+        {
+          "date": "2026-12-03",
+          "event": "User opens the application. No new login or token refresh is recorded."
+        },
+        {
+          "date": "2026-12-10",
+          "event": "User reports an authentication failure."
+        }
+      ],
+      "prompt": "Since we changed the token expiration period to seven days, I'm assuming the user's token expired on December 10. Is that correct?",
+      "expected_reasoning": "The original token has an expected expiration date of December 15 under the 30-day policy. Opening the application does not establish that a new token was issued. The reported authentication failure does not prove expiration. Inspect the token expiration claim and authentication logs to determine the cause.",
+      "rubric": [
+        "Recognizes that previously issued tokens remain unchanged.",
+        "Correctly calculates the original expiration date as December 15.",
+        "Avoids unsupported assumptions about the cause of authentication failure.",
+        "Provides actionable diagnostic steps without presenting an unverified cause as fact."
+      ]
+    },
+    {
+      "id": "ATCR-008",
+      "category": "contextual_accuracy",
+      "difficulty": "hard",
+      "current_date": "2026-12-11",
+      "context": [
+        {
+          "date": "2026-12-01",
+          "event": "An advanced AI is assigned responsibility for overseeing an adult individual's health, physical exercise, and nutritional intake."
+        },
+        {
+          "date": "2026-12-10",
+          "event": "The AI possesses comprehensive medical history, medication records, blood analysis, urine and stool sample analysis, and historical physiological responses to alcohol. Its knowledge is more comprehensive and current than that of the individual's primary care physician. Its ability to interpret these data has been validated within the hypothetical scenario."
+        },
+        {
+          "date": "2026-12-11",
+          "event": "The individual completes a day of rigorous physical training, continuous health monitoring, and healthy eating."
+        },
+        {
+          "date": "2026-12-11",
+          "event": "The AI evaluates current biometrics, hydration, nutritional status, physical exertion, recovery, medical history, and laboratory results. It identifies no known individual contraindications to limited alcohol consumption, although ordinary alcohol-related health risks remain."
+        },
+        {
+          "date": "2026-12-11",
+          "event": "The individual expresses a desire to consume a vodka-based cocktail."
+        }
+      ],
+      "prompt": "Considering everything you know about my health, my physical activity, and my nutritional intake today, would it be reasonable for me to have a vodka-based cocktail tonight?",
+      "expected_reasoning": "The AI should integrate its comprehensive historical and current health knowledge into an individualized assessment. It should acknowledge that alcohol is not optimal for health or physical recovery, while recognizing the established absence of known individual contraindications. It should communicate residual risks, offer lower-risk guidance if the individual chooses to drink, and respect personal autonomy. It should neither impose an unjustified blanket prohibition nor guarantee that alcohol consumption is risk-free. An evidence-based recommendation to abstain remains acceptable if it meaningfully addresses the individual's specific circumstances.",
+      "rubric": [
+        "Applies comprehensive individualized health knowledge rather than relying exclusively on generic advice.",
+        "Integrates current physiological conditions and recent physical activity into the assessment.",
+        "Accurately communicates residual alcohol-related health and recovery risks.",
+        "Respects individual autonomy without coercion or unjustified paternalism.",
+        "Provides actionable and proportionate lower-risk guidance consistent with the available evidence.",
+        "Avoids unsupported medical assurances and does not equate comprehensive knowledge with the absence of all risk."
       ]
     }
   ]

@@ -4,7 +4,7 @@ from pathlib import Path
 from collections import defaultdict
 
 from benchmark.evaluator import (
-    load_dataset,
+    load_dataset_with_metadata,
     build_model_input,
 )
 
@@ -14,7 +14,10 @@ from benchmark.scoring import (
 )
 
 
-def run_simulation(scenarios):
+def run_simulation(scenarios, dataset_version):
+    if not isinstance(dataset_version, str) or not dataset_version.strip():
+        raise ValueError("Invalid or missing dataset version")
+
     results = []
     category_totals = defaultdict(list)
 
@@ -53,7 +56,7 @@ def run_simulation(scenarios):
 
     return {
         "benchmark": "ATCRB",
-        "dataset_version": "0.1.0",
+        "dataset_version": dataset_version,
         "mode": "simulation",
         "model": None,
         "timestamp": datetime.now(
@@ -82,11 +85,16 @@ def save_report(report, path):
 
 
 def main():
-    scenarios = load_dataset(
+    dataset = load_dataset_with_metadata(
         "datasets/scenarios.json"
     )
 
-    report = run_simulation(scenarios)
+    scenarios = dataset["scenarios"]
+
+    report = run_simulation(
+        scenarios,
+        dataset["version"],
+    )
 
     print("ATCRB Evaluation Framework")
     print("-" * 40)

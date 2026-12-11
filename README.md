@@ -1,6 +1,6 @@
 # AI Temporal and Contextual Reasoning Benchmark
 
-**ATCRB | Version 0.1.0 | Development Preview**
+**ATCRB | Version 0.2.0 | Development Preview**
 
 ## Overview
 
@@ -35,16 +35,19 @@ Category weights are provisional research choices.
 - Criterion-based scoring
 - Weighted category aggregation
 - Structured JSON reporting
+- Dynamic dataset version attribution
 - Automated unit and integration testing
 
 ## Current Development Status
 
-- 5 initial evaluation scenarios
-- 20 individual scoring criteria
-- 38 passing automated tests
+- 8 evaluation scenarios
+- 34 individual scoring criteria
+- 41 passing automated tests
 - 5 reasoning categories
 - No external Python dependencies
 - Simulated evaluation pipeline operational
+- Formal evaluation methodology documented
+- Evaluator accountability principles established
 
 ## Getting Started
 
@@ -89,6 +92,11 @@ from the prompts presented to evaluated models.
 
 The current dataset consists of synthetic scenarios.
 No private conversation records are required.
+
+## Research Documentation
+
+- [Evaluation Methodology](docs/evaluation-methodology.md)
+- [ATCR-008 Research Notes](docs/ATCR-008-research-notes.md)
 
 ## Limitations
 
