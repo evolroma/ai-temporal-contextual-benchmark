@@ -20,6 +20,16 @@ from benchmark.response_storage import (
 )
 
 
+from benchmark.evaluation_workflow import (
+    evaluate_stored_response,
+)
+
+from benchmark.evaluation_storage import (
+    DEFAULT_EVALUATION_DIRECTORY,
+    save_evaluation_record,
+)
+
+
 def get_scenario(dataset, scenario_id):
     """Retrieve a scenario by its unique identifier."""
 
@@ -69,6 +79,36 @@ def collect_response(args, dataset, scenario):
 
     return {
         "response_id": record["response_id"],
+        "path": str(path),
+    }
+
+
+def evaluate_response(args, dataset, scenario):
+    """Evaluate and preserve a collected model response."""
+
+    with Path(
+        args.judgments_file
+    ).open(encoding="utf-8") as file:
+        judgments = json.load(file)
+
+    record = evaluate_stored_response(
+        scenario=scenario,
+        dataset_version=dataset["version"],
+        response_id=args.response_id,
+        evaluator=args.evaluator,
+        judgments=judgments,
+        directory=args.response_directory,
+    )
+
+    path = save_evaluation_record(
+        record,
+        directory=args.evaluation_directory,
+    )
+
+    return {
+        "evaluation_id": record["evaluation_id"],
+        "response_id": record["response_id"],
+        "percentage": record["evaluation"]["percentage"],
         "path": str(path),
     }
 
@@ -127,6 +167,38 @@ def main():
         default=None,
     )
 
+    evaluate_parser = commands.add_parser(
+        "evaluate",
+        help="Evaluate a stored model response",
+    )
+
+    evaluate_parser.add_argument("scenario_id")
+
+    evaluate_parser.add_argument(
+        "--response-id",
+        required=True,
+    )
+
+    evaluate_parser.add_argument(
+        "--evaluator",
+        required=True,
+    )
+
+    evaluate_parser.add_argument(
+        "--judgments-file",
+        required=True,
+    )
+
+    evaluate_parser.add_argument(
+        "--response-directory",
+        default=str(DEFAULT_RESPONSE_DIRECTORY),
+    )
+
+    evaluate_parser.add_argument(
+        "--evaluation-directory",
+        default=str(DEFAULT_EVALUATION_DIRECTORY),
+    )
+
     args = parser.parse_args()
 
     try:
@@ -144,6 +216,22 @@ def main():
 
         elif args.command == "collect":
             result = collect_response(
+                args,
+                dataset,
+                scenario,
+            )
+
+            print(
+                json.dumps(
+                    result,
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+
+        elif args.command == "evaluate":
+
+            result = evaluate_response(
                 args,
                 dataset,
                 scenario,
