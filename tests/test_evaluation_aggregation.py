@@ -24,6 +24,7 @@ from benchmark.evaluation_storage import (
 from benchmark.evaluation_aggregation import (
     aggregate_response_evaluations,
     aggregate_scenario_evaluations,
+    aggregate_category_evaluations,
 )
 
 
@@ -1000,6 +1001,634 @@ class TestEvaluationAggregation(unittest.TestCase):
         )
 
 
+class TestCategoryAggregation(unittest.TestCase):
 
+    def setUp(self):
+        dataset = load_dataset_with_metadata(
+            "datasets/scenarios.json"
+        )
+
+        self.dataset_version = dataset["version"]
+        self.scenarios = dataset["scenarios"]
+        self.category = "temporal_reasoning"
+
+        self.category_scenarios = [
+            scenario
+            for scenario in self.scenarios
+            if scenario["category"] == self.category
+        ]
+
+        self.assertEqual(
+            len(self.category_scenarios), 2
+        )
+
+        self.first = self.category_scenarios[0]
+        self.second = self.category_scenarios[1]
+
+    def build_response(
+        self,
+        scenario,
+        response="Synthetic category response.",
+        model="test-model",
+        collection_method="test_fixture",
+        execution_settings=None,
+    ):
+        return build_response_record(
+            scenario=scenario,
+            dataset_version=self.dataset_version,
+            model=model,
+            model_input=build_model_input(scenario),
+            response=response,
+            collection_method=collection_method,
+            execution_settings=execution_settings,
+        )
+
+    def build_record(
+        self,
+        scenario,
+        score=1.0,
+        evaluator="evaluator-a",
+        response_record=None,
+    ):
+        if response_record is None:
+            response_record = self.build_response(
+                scenario
+            )
+
+        judgments = [
+            {
+                "criterion_index": index,
+                "score": score,
+                "rationale": (
+                    f"Judgment from {evaluator}."
+                ),
+            }
+            for index in range(
+                len(scenario["rubric"])
+            )
+        ]
+
+        record = evaluate_response_record(
+            scenario=scenario,
+            dataset_version=self.dataset_version,
+            response_record=response_record,
+            evaluator=evaluator,
+            judgments=judgments,
+        )
+
+        self.refresh_hash(record)
+
+        return record
+
+    def refresh_hash(self, record):
+        record["evaluation_hash"] = (
+            calculate_evaluation_hash(record)
+        )
+
+    def aggregate(self, records):
+        return aggregate_category_evaluations(
+            records=records,
+            scenarios=self.scenarios,
+            dataset_version=self.dataset_version,
+            category=self.category,
+        )
+
+    def test_category_complete_coverage(self):
+        result = self.aggregate([
+            self.build_record(self.first),
+            self.build_record(self.second),
+        ])
+
+        self.assertTrue(result["coverage_complete"])
+        self.assertEqual(
+            result["coverage_percentage"], 100.0
+        )
+        self.assertEqual(
+            result["expected_scenario_count"], 2
+        )
+        self.assertEqual(
+            result["evaluated_scenario_count"], 2
+        )
+        self.assertEqual(
+            result["missing_scenario_count"], 0
+        )
+        self.assertEqual(
+            result["missing_scenario_ids"], []
+        )
+
+    def test_category_partial_coverage(self):
+        result = self.aggregate([
+            self.build_record(self.first)
+        ])
+
+        self.assertFalse(result["coverage_complete"])
+        self.assertEqual(
+            result["coverage_percentage"], 50.0
+        )
+        self.assertEqual(
+            result["missing_scenario_count"], 1
+        )
+        self.assertEqual(
+            result["missing_scenario_ids"],
+            [self.second["id"]],
+        )
+        self.assertEqual(
+            result["mean_percentage"], 100.0
+        )
+
+    def test_category_absent_coverage(self):
+        result = self.aggregate([])
+
+        self.assertFalse(result["coverage_complete"])
+        self.assertEqual(
+            result["coverage_percentage"], 0.0
+        )
+        self.assertEqual(
+            result["evaluated_scenario_count"], 0
+        )
+        self.assertEqual(
+            result["missing_scenario_count"], 2
+        )
+        self.assertEqual(result["response_count"], 0)
+        self.assertEqual(result["evaluation_count"], 0)
+        self.assertIsNone(result["mean_percentage"])
+        self.assertIsNone(result["minimum_percentage"])
+        self.assertIsNone(result["maximum_percentage"])
+        self.assertIsNone(result["percentage_range"])
+        self.assertIsNone(
+            result["population_standard_deviation"]
+        )
+        self.assertIsNone(result["model"])
+        self.assertFalse(result["variability_assessable"])
+
+    def test_category_zero_performance(self):
+        result = self.aggregate([
+            self.build_record(self.first, score=0.0),
+            self.build_record(self.second, score=0.0),
+        ])
+
+        self.assertTrue(result["coverage_complete"])
+        self.assertEqual(
+            result["mean_percentage"], 0.0
+        )
+        self.assertEqual(
+            result["coverage_percentage"], 100.0
+        )
+
+    def test_category_equal_scenario_weighting(self):
+        records = [
+            self.build_record(
+                self.second, score=0.0
+            )
+        ]
+
+        for index in range(5):
+            response = self.build_response(
+                self.first,
+                response=f"Synthetic response {index}.",
+            )
+
+            records.append(
+                self.build_record(
+                    self.first,
+                    score=1.0,
+                    response_record=response,
+                )
+            )
+
+        result = self.aggregate(records)
+
+        self.assertEqual(result["response_count"], 6)
+        self.assertEqual(
+            result["evaluated_scenario_count"], 2
+        )
+        self.assertEqual(
+            result["mean_percentage"], 50.0
+        )
+
+    def test_category_response_count_invariance(self):
+        records = [
+            self.build_record(self.first, score=1.0),
+            self.build_record(self.second, score=0.5),
+        ]
+
+        original = self.aggregate(records)
+
+        response = self.build_response(
+            self.first,
+            response="Additional synthetic response.",
+        )
+
+        records.append(
+            self.build_record(
+                self.first,
+                score=1.0,
+                response_record=response,
+            )
+        )
+
+        expanded = self.aggregate(records)
+
+        self.assertEqual(
+            original["mean_percentage"],
+            expanded["mean_percentage"],
+        )
+        self.assertEqual(
+            expanded["mean_percentage"], 75.0
+        )
+
+    def test_category_evaluator_count_invariance(self):
+        response = self.build_response(self.first)
+
+        records = [
+            self.build_record(
+                self.first,
+                score=1.0,
+                response_record=response,
+            ),
+            self.build_record(
+                self.second, score=0.5
+            ),
+        ]
+
+        original = self.aggregate(records)
+
+        records.append(
+            self.build_record(
+                self.first,
+                score=1.0,
+                evaluator="evaluator-b",
+                response_record=response,
+            )
+        )
+
+        expanded = self.aggregate(records)
+
+        self.assertEqual(
+            original["mean_percentage"],
+            expanded["mean_percentage"],
+        )
+        self.assertEqual(
+            expanded["evaluation_count"], 3
+        )
+
+    def test_category_duplicate_evaluation(self):
+        record = self.build_record(self.first)
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Duplicate evaluation ID",
+        ):
+            self.aggregate([record, record])
+
+    def test_category_duplicate_id_across_scenarios(self):
+        first = self.build_record(self.first)
+        second = self.build_record(self.second)
+
+        second["evaluation_id"] = first["evaluation_id"]
+
+        self.refresh_hash(second)
+
+        with self.assertRaises(ValueError):
+            self.aggregate([first, second])
+
+    def test_category_shared_response_id(self):
+        first = self.build_record(self.first)
+        second = self.build_record(self.second)
+
+        second["response_id"] = first["response_id"]
+
+        self.refresh_hash(second)
+
+        with self.assertRaises(ValueError):
+            self.aggregate([first, second])
+
+    def test_category_different_models(self):
+        response = self.build_response(
+            self.second,
+            model="different-model",
+        )
+
+        records = [
+            self.build_record(self.first),
+            self.build_record(
+                self.second,
+                response_record=response,
+            ),
+        ]
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Category context mismatch: model",
+        ):
+            self.aggregate(records)
+
+    def test_category_execution_settings_mismatch(self):
+        response = self.build_response(
+            self.second,
+            execution_settings={
+                "temperature": 0.9
+            },
+        )
+
+        records = [
+            self.build_record(self.first),
+            self.build_record(
+                self.second,
+                response_record=response,
+            ),
+        ]
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Category context mismatch: execution_settings",
+        ):
+            self.aggregate(records)
+
+    def test_category_collection_method_mismatch(self):
+        response = self.build_response(
+            self.second,
+            collection_method="alternative_fixture",
+        )
+
+        records = [
+            self.build_record(self.first),
+            self.build_record(
+                self.second,
+                response_record=response,
+            ),
+        ]
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Category context mismatch: collection_method",
+        ):
+            self.aggregate(records)
+
+    def test_category_foreign_scenario(self):
+        other = next(
+            scenario
+            for scenario in self.scenarios
+            if scenario["category"] != self.category
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Evaluation does not belong to category",
+        ):
+            self.aggregate([
+                self.build_record(other)
+            ])
+
+    def test_category_invalid_integrity_hash(self):
+        record = self.build_record(self.first)
+
+        record["evaluation_hash"] = "0" * 64
+
+        with self.assertRaises(ValueError):
+            self.aggregate([record])
+
+    def test_category_semantically_invalid_record(self):
+        record = self.build_record(
+            self.first, score=0.5
+        )
+
+        record["evaluation"]["percentage"] = 100.0
+
+        self.refresh_hash(record)
+
+        with self.assertRaises(ValueError):
+            self.aggregate([record])
+
+    def test_category_invalid_collection(self):
+        for records in (None, {}, "invalid"):
+            with self.subTest(records=records):
+                with self.assertRaises(ValueError):
+                    self.aggregate(records)
+
+    def test_category_invalid_record(self):
+        with self.assertRaises(ValueError):
+            self.aggregate(["invalid"])
+
+    def test_category_invalid_name(self):
+        with self.assertRaises(ValueError):
+            aggregate_category_evaluations(
+                records=[],
+                scenarios=self.scenarios,
+                dataset_version=self.dataset_version,
+                category="invalid-category",
+            )
+
+    def test_category_invalid_dataset_version(self):
+        for version in ("", None, "   "):
+            with self.subTest(version=version):
+                with self.assertRaises(ValueError):
+                    aggregate_category_evaluations(
+                        records=[],
+                        scenarios=self.scenarios,
+                        dataset_version=version,
+                        category=self.category,
+                    )
+
+    def test_category_duplicate_scenario_ids(self):
+        scenarios = [
+            self.first,
+            copy.deepcopy(self.first),
+        ]
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Duplicate scenario ID",
+        ):
+            aggregate_category_evaluations(
+                records=[],
+                scenarios=scenarios,
+                dataset_version=self.dataset_version,
+                category=self.category,
+            )
+
+    def test_category_no_matching_scenarios(self):
+        other = next(
+            scenario
+            for scenario in self.scenarios
+            if scenario["category"] != self.category
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Category contains no scenarios",
+        ):
+            aggregate_category_evaluations(
+                records=[],
+                scenarios=[other],
+                dataset_version=self.dataset_version,
+                category=self.category,
+            )
+
+    def test_category_score_statistics(self):
+        result = self.aggregate([
+            self.build_record(self.first, score=1.0),
+            self.build_record(self.second, score=0.0),
+        ])
+
+        self.assertEqual(
+            result["mean_percentage"], 50.0
+        )
+        self.assertEqual(
+            result["minimum_percentage"], 0.0
+        )
+        self.assertEqual(
+            result["maximum_percentage"], 100.0
+        )
+        self.assertEqual(
+            result["percentage_range"], 100.0
+        )
+        self.assertEqual(
+            result["population_standard_deviation"],
+            50.0,
+        )
+        self.assertTrue(
+            result["variability_assessable"]
+        )
+
+    def test_category_single_scenario_variability(self):
+        result = self.aggregate([
+            self.build_record(self.first)
+        ])
+
+        self.assertFalse(
+            result["variability_assessable"]
+        )
+        self.assertEqual(
+            result["population_standard_deviation"],
+            0.0,
+        )
+
+    def test_category_deterministic_ordering(self):
+        records = [
+            self.build_record(self.first),
+            self.build_record(self.second),
+        ]
+
+        self.assertEqual(
+            self.aggregate(records),
+            self.aggregate(list(reversed(records))),
+        )
+
+    def test_category_original_records_preserved(self):
+        records = [
+            self.build_record(self.first),
+            self.build_record(self.second),
+        ]
+
+        original = copy.deepcopy(records)
+        original_scenarios = copy.deepcopy(
+            self.scenarios
+        )
+
+        self.aggregate(records)
+
+        self.assertEqual(records, original)
+        self.assertEqual(
+            self.scenarios, original_scenarios
+        )
+
+    def test_category_disagreement_preserved(self):
+        response = self.build_response(self.first)
+
+        result = self.aggregate([
+            self.build_record(
+                self.first,
+                score=1.0,
+                evaluator="evaluator-a",
+                response_record=response,
+            ),
+            self.build_record(
+                self.first,
+                score=0.0,
+                evaluator="evaluator-b",
+                response_record=response,
+            ),
+            self.build_record(self.second),
+        ])
+
+        self.assertEqual(
+            result["agreement_assessable_response_count"],
+            1,
+        )
+        self.assertEqual(
+            result["agreement_unassessable_response_count"],
+            1,
+        )
+        self.assertEqual(
+            result["responses_with_disagreement"], 1
+        )
+        self.assertEqual(
+            result["mean_percentage"], 75.0
+        )
+
+    def test_category_scenario_attribution(self):
+        records = [
+            self.build_record(self.first),
+            self.build_record(self.second),
+        ]
+
+        result = self.aggregate(records)
+
+        expected_ids = sorted([
+            self.first["id"],
+            self.second["id"],
+        ])
+
+        self.assertEqual(
+            result["expected_scenario_ids"],
+            expected_ids,
+        )
+        self.assertEqual(
+            result["evaluated_scenario_ids"],
+            expected_ids,
+        )
+        self.assertEqual(
+            result["evaluation_ids"],
+            sorted(
+                record["evaluation_id"]
+                for record in records
+            ),
+        )
+        self.assertEqual(
+            [
+                scenario["scenario_id"]
+                for scenario in result["scenarios"]
+            ],
+            expected_ids,
+        )
+
+    def test_category_weighting_attribution(self):
+        result = self.aggregate([
+            self.build_record(self.first),
+            self.build_record(self.second),
+        ])
+
+        self.assertEqual(
+            result["weighting_method"],
+            "equal_scenario",
+        )
+        self.assertEqual(
+            result["aggregation_level"],
+            "category",
+        )
+        self.assertEqual(result["mode"], "manual")
+        self.assertEqual(result["benchmark"], "ATCRB")
+        self.assertEqual(
+            result["dataset_version"],
+            self.dataset_version,
+        )
+        self.assertEqual(
+            result["model"], "test-model"
+        )
+        self.assertEqual(
+            result["category"], self.category
+        )
+        
 if __name__ == "__main__":
     unittest.main()

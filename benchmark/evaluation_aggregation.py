@@ -1,7 +1,15 @@
 
 """Aggregate validated human evaluations by response."""
 
+from copy import deepcopy
 from statistics import mean, pstdev
+
+from benchmark.evaluator import (
+    CATEGORIES,
+    validate_scenario,
+)
+
+from benchmark.manual_evaluator import require_text
 
 from benchmark.evaluation_validation import (
     validate_evaluation_semantics,
@@ -324,4 +332,190 @@ def aggregate_scenario_evaluations(
             agreement_percentage
         ),
         "responses": responses,
+    }
+def aggregate_category_evaluations(
+    records,
+    scenarios,
+    dataset_version,
+    category,
+):
+    """Aggregate evaluated scenarios within one category."""
+
+    require_text(dataset_version, "dataset_version")
+
+    if category not in CATEGORIES:
+        raise ValueError("Invalid category")
+
+    if not isinstance(scenarios, list) or not scenarios:
+        raise ValueError("Scenarios must be a nonempty list")
+
+    if not isinstance(records, list):
+        raise ValueError("Evaluations must be a list")
+
+    scenario_map = {}
+    seen_scenario_ids = set()
+
+    for scenario in scenarios:
+        validate_scenario(scenario)
+
+        scenario_id = scenario["id"]
+
+        if scenario_id in seen_scenario_ids:
+            raise ValueError("Duplicate scenario ID")
+
+        seen_scenario_ids.add(scenario_id)
+
+        if scenario["category"] == category:
+            scenario_map[scenario_id] = scenario
+
+    if not scenario_map:
+        raise ValueError("Category contains no scenarios")
+
+    grouped = {}
+    evaluation_ids = set()
+    response_scenarios = {}
+    reference = None
+
+    for record in records:
+        if not isinstance(record, dict):
+            raise ValueError("Invalid evaluation record")
+
+        scenario_id = record.get("scenario_id")
+
+        if scenario_id not in scenario_map:
+            raise ValueError(
+                "Evaluation does not belong to category"
+            )
+
+        validate_evaluation_semantics(
+            record=record,
+            scenario=scenario_map[scenario_id],
+            dataset_version=dataset_version,
+        )
+
+        evaluation_id = record["evaluation_id"]
+        response_id = record["response_id"]
+
+        if evaluation_id in evaluation_ids:
+            raise ValueError("Duplicate evaluation ID")
+
+        evaluation_ids.add(evaluation_id)
+
+        if response_id in response_scenarios:
+            if response_scenarios[response_id] != scenario_id:
+                raise ValueError(
+                    "Response ID shared across scenarios"
+                )
+
+        response_scenarios[response_id] = scenario_id
+
+        if reference is None:
+            reference = record
+        else:
+            for field in (
+                "model",
+                "collection_method",
+                "execution_settings",
+            ):
+                if record.get(field) != reference.get(field):
+                    raise ValueError(
+                        f"Category context mismatch: {field}"
+                    )
+
+        grouped.setdefault(scenario_id, []).append(record)
+
+    scenario_results = [
+        aggregate_scenario_evaluations(
+            records=grouped[scenario_id],
+            scenario=scenario_map[scenario_id],
+            dataset_version=dataset_version,
+        )
+        for scenario_id in sorted(grouped)
+    ]
+
+    expected_ids = sorted(scenario_map)
+    evaluated_ids = sorted(grouped)
+
+    missing_ids = sorted(
+        set(expected_ids) - set(evaluated_ids)
+    )
+
+    percentages = [
+        result["mean_percentage"]
+        for result in scenario_results
+    ]
+
+    expected_count = len(expected_ids)
+    evaluated_count = len(evaluated_ids)
+
+    return {
+        "benchmark": "ATCRB",
+        "mode": "manual",
+        "aggregation_level": "category",
+        "dataset_version": dataset_version,
+        "category": category,
+        "model": (
+            reference["model"]
+            if reference is not None else None
+        ),
+        "collection_method": (
+            reference["collection_method"]
+            if reference is not None else None
+        ),
+        "execution_settings": (
+            deepcopy(reference.get("execution_settings"))
+            if reference is not None else None
+        ),
+        "weighting_method": "equal_scenario",
+        "expected_scenario_count": expected_count,
+        "evaluated_scenario_count": evaluated_count,
+        "missing_scenario_count": len(missing_ids),
+        "expected_scenario_ids": expected_ids,
+        "evaluated_scenario_ids": evaluated_ids,
+        "missing_scenario_ids": missing_ids,
+        "coverage_percentage": round(
+            evaluated_count / expected_count * 100,
+            2,
+        ),
+        "coverage_complete": not missing_ids,
+        "response_count": sum(
+            result["response_count"]
+            for result in scenario_results
+        ),
+        "evaluation_count": len(evaluation_ids),
+        "evaluation_ids": sorted(evaluation_ids),
+        "mean_percentage": (
+            round(mean(percentages), 2)
+            if percentages else None
+        ),
+        "minimum_percentage": (
+            min(percentages)
+            if percentages else None
+        ),
+        "maximum_percentage": (
+            max(percentages)
+            if percentages else None
+        ),
+        "percentage_range": (
+            round(max(percentages) - min(percentages), 2)
+            if percentages else None
+        ),
+        "population_standard_deviation": (
+            round(pstdev(percentages), 4)
+            if percentages else None
+        ),
+        "variability_assessable": evaluated_count >= 2,
+        "agreement_assessable_response_count": sum(
+            result["agreement_assessable_response_count"]
+            for result in scenario_results
+        ),
+        "agreement_unassessable_response_count": sum(
+            result["agreement_unassessable_response_count"]
+            for result in scenario_results
+        ),
+        "responses_with_disagreement": sum(
+            result["responses_with_disagreement"]
+            for result in scenario_results
+        ),
+        "scenarios": scenario_results,
     }
