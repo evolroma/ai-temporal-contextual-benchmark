@@ -40,6 +40,9 @@ from benchmark.interactive_evaluator import (
 
 from benchmark.manual_evaluator import require_text
 
+from benchmark.evaluation_reporting import (
+    generate_model_report,
+)
 
 def get_scenario(dataset, scenario_id):
     """Retrieve a scenario by its unique identifier."""
@@ -187,6 +190,29 @@ def evaluate_interactively(args, dataset, scenario):
         "path": str(path),
     }
 
+def report_model(args, dataset):
+    """Generate a report from stored model evaluations."""
+
+    execution_settings = None
+
+    if args.execution_settings_file is not None:
+        with Path(
+            args.execution_settings_file
+        ).open(encoding="utf-8") as file:
+            execution_settings = json.load(file)
+
+        if not isinstance(execution_settings, dict):
+            raise ValueError(
+                "Execution settings must be an object"
+            )
+
+    return generate_model_report(
+        dataset=dataset,
+        model=args.model,
+        directory=args.evaluation_directory,
+        collection_method=args.collection_method,
+        execution_settings=execution_settings,
+    )
 
 def main():
     parser = argparse.ArgumentParser(
@@ -285,6 +311,30 @@ def main():
         "--evaluation-directory",
         default=str(DEFAULT_EVALUATION_DIRECTORY),
     )
+    report_parser = commands.add_parser(
+        "report",
+        help="Generate a model performance report",
+    )
+
+    report_parser.add_argument(
+        "--model",
+        required=True,
+    )
+
+    report_parser.add_argument(
+        "--evaluation-directory",
+        default=str(DEFAULT_EVALUATION_DIRECTORY),
+    )
+
+    report_parser.add_argument(
+        "--collection-method",
+        default=None,
+    )
+
+    report_parser.add_argument(
+        "--execution-settings-file",
+        default=None,
+    )
 
     args = parser.parse_args()
 
@@ -292,6 +342,19 @@ def main():
         dataset = load_dataset_with_metadata(
             args.dataset
         )
+
+        if args.command == "report":
+            result = report_model(args, dataset)
+
+            print(
+                json.dumps(
+                    result,
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+
+            return
 
         scenario = get_scenario(
             dataset,

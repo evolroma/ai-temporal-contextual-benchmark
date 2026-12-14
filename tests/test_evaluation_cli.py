@@ -390,6 +390,362 @@ class TestEvaluationCLI(unittest.TestCase):
             self.settings,
         )
 
+    def report(self, *args, model="test-model"):
+        return self.run_cli(
+            "report",
+            "--model", model,
+            "--evaluation-directory",
+            str(self.evaluation_directory),
+            *args,
+        )
+
+    def successful_report(self, *args):
+        result = self.report(*args)
+
+        self.assertEqual(
+            result.returncode,
+            0,
+            result.stderr,
+        )
+
+        self.assertEqual(result.stderr.strip(), "")
+
+        return json.loads(result.stdout)
+
+    def assert_report_rejected(self, result, message=None):
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.strip(), "")
+        self.assertIn("Error:", result.stderr)
+
+        if message is not None:
+            self.assertIn(message, result.stderr)
+
+    def collect_and_evaluate_scenario(
+        self,
+        scenario,
+        score=1.0,
+        collection_method="test_fixture",
+        settings_file=None,
+    ):
+        collected = self.run_cli(
+            "collect",
+            scenario["id"],
+            "--model", "test-model",
+            "--response-file", str(self.response_file),
+            "--collection-method", collection_method,
+            "--response-directory",
+            str(self.response_directory),
+            "--execution-settings-file",
+            str(settings_file or self.settings_file),
+        )
+
+        self.assertEqual(
+            collected.returncode,
+            0,
+            collected.stderr,
+        )
+
+        response_id = json.loads(
+            collected.stdout
+        )["response_id"]
+
+        judgments = [
+            {
+                "criterion_index": index,
+                "score": score,
+                "rationale": "Synthetic test judgment.",
+            }
+            for index in range(len(scenario["rubric"]))
+        ]
+
+        self.write_judgments(judgments)
+
+        evaluated = self.evaluate(
+            scenario_id=scenario["id"],
+            response_id=response_id,
+        )
+
+        self.assertEqual(
+            evaluated.returncode,
+            0,
+            evaluated.stderr,
+        )
+
+        return json.loads(evaluated.stdout)
+
+    def test_report_successful(self):
+        evaluation = self.successful_evaluation()
+        report = self.successful_report()
+
+        self.assertEqual(report["benchmark"], "ATCRB")
+        self.assertEqual(report["mode"], "manual")
+        self.assertEqual(report["aggregation_level"], "model")
+        self.assertEqual(report["model"], "test-model")
+        self.assertEqual(report["evaluation_count"], 1)
+        self.assertEqual(report["response_count"], 1)
+
+        self.assertIn(
+            evaluation["evaluation_id"],
+            report["evaluation_ids"],
+        )
+
+    def test_report_partial_coverage(self):
+        self.successful_evaluation()
+
+        report = self.successful_report()
+
+        self.assertFalse(report["coverage_complete"])
+        self.assertIsNone(report["weighted_score"])
+
+        self.assertEqual(
+            report["score_status"],
+            "incomplete_coverage",
+        )
+
+        self.assertEqual(
+            report["evaluated_scenario_count"],
+            1,
+        )
+
+        self.assertEqual(
+            report["missing_scenario_count"],
+            len(self.scenarios) - 1,
+        )
+
+    def test_report_complete_coverage(self):
+        category_scores = {
+            "temporal_reasoning": 100.0,
+            "contextual_accuracy": 50.0,
+            "state_change_recognition": 100.0,
+            "epistemic_calibration": 0.0,
+            "independent_reasoning": 50.0,
+        }
+
+        for scenario in self.scenarios:
+            self.collect_and_evaluate_scenario(
+                scenario=scenario,
+                score=category_scores[
+                    scenario["category"]
+                ] / 100,
+            )
+
+        report = self.successful_report()
+
+        self.assertTrue(report["coverage_complete"])
+        self.assertEqual(report["score_status"], "complete")
+        self.assertEqual(report["coverage_percentage"], 100.0)
+        self.assertEqual(report["weighted_score"], 65.0)
+        self.assertEqual(report["category_scores"], category_scores)
+        self.assertEqual(report["complete_category_count"], 5)
+        self.assertEqual(report["missing_scenario_count"], 0)
+
+        self.assertEqual(
+            report["evaluation_count"],
+            len(self.scenarios),
+        )
+
+    def test_report_unknown_model(self):
+        self.successful_evaluation()
+
+        result = self.report(model="unknown-model")
+
+        self.assert_report_rejected(
+            result,
+            "No evaluations match",
+        )
+
+    def test_report_without_evaluations(self):
+        result = self.report()
+
+        self.assert_report_rejected(
+            result,
+            "No evaluations match",
+        )
+
+    def test_report_collection_method_filter(self):
+        original = self.successful_evaluation()
+
+        self.collect_and_evaluate_scenario(
+            scenario=self.scenario,
+            collection_method="alternate_fixture",
+        )
+
+        report = self.successful_report(
+            "--collection-method", "test_fixture",
+        )
+
+        self.assertEqual(report["evaluation_count"], 1)
+
+        self.assertEqual(
+            report["evaluation_ids"],
+            [original["evaluation_id"]],
+        )
+
+        self.assertEqual(
+            report["collection_method"],
+            "test_fixture",
+        )
+
+    def test_report_execution_settings_filter(self):
+        original = self.successful_evaluation()
+
+        alternate_file = self.root / "alternate_settings.json"
+
+        alternate_file.write_text(
+            json.dumps({
+                "temperature": 0.8,
+                "tools_enabled": False,
+            }),
+            encoding="utf-8",
+        )
+
+        self.collect_and_evaluate_scenario(
+            scenario=self.scenario,
+            settings_file=alternate_file,
+        )
+
+        report = self.successful_report(
+            "--execution-settings-file",
+            str(self.settings_file),
+        )
+
+        self.assertEqual(report["evaluation_count"], 1)
+
+        self.assertEqual(
+            report["evaluation_ids"],
+            [original["evaluation_id"]],
+        )
+
+        self.assertEqual(
+            report["execution_settings"],
+            self.settings,
+        )
+
+    def test_report_ambiguous_collection_method(self):
+        self.successful_evaluation()
+
+        self.collect_and_evaluate_scenario(
+            scenario=self.scenario,
+            collection_method="alternate_fixture",
+        )
+
+        self.assert_report_rejected(
+            self.report(),
+            "Multiple experimental configurations",
+        )
+
+    def test_report_ambiguous_execution_settings(self):
+        self.successful_evaluation()
+
+        alternate_file = self.root / "alternate_settings.json"
+
+        alternate_file.write_text(
+            json.dumps({"temperature": 0.8}),
+            encoding="utf-8",
+        )
+
+        self.collect_and_evaluate_scenario(
+            scenario=self.scenario,
+            settings_file=alternate_file,
+        )
+
+        self.assert_report_rejected(
+            self.report(),
+            "Multiple experimental configurations",
+        )
+
+    def test_report_malformed_settings_json(self):
+        self.settings_file.write_text(
+            "{invalid json",
+            encoding="utf-8",
+        )
+
+        result = self.report(
+            "--execution-settings-file",
+            str(self.settings_file),
+        )
+
+        self.assert_report_rejected(result)
+
+    def test_report_invalid_settings_object(self):
+        self.settings_file.write_text(
+            json.dumps([]),
+            encoding="utf-8",
+        )
+
+        result = self.report(
+            "--execution-settings-file",
+            str(self.settings_file),
+        )
+
+        self.assert_report_rejected(
+            result,
+            "Execution settings must be an object",
+        )
+
+    def test_report_missing_settings_file(self):
+        result = self.report(
+            "--execution-settings-file",
+            str(self.root / "missing.json"),
+        )
+
+        self.assert_report_rejected(result)
+
+    def test_report_corrupted_evaluation(self):
+        evaluation = self.successful_evaluation()
+        path = Path(evaluation["path"])
+
+        record = json.loads(
+            path.read_text(encoding="utf-8")
+        )
+
+        record["evaluator"] = "modified-evaluator"
+
+        path.write_text(
+            json.dumps(record),
+            encoding="utf-8",
+        )
+
+        self.assert_report_rejected(
+            self.report(),
+            "Evaluation integrity check failed",
+        )
+
+    def test_report_original_records_preserved(self):
+        evaluation = self.successful_evaluation()
+        evaluation_path = Path(evaluation["path"])
+
+        original_response = self.response_path.read_bytes()
+        original_evaluation = evaluation_path.read_bytes()
+
+        original_files = sorted(
+            self.evaluation_directory.iterdir()
+        )
+
+        self.successful_report()
+
+        self.assertEqual(
+            self.response_path.read_bytes(),
+            original_response,
+        )
+
+        self.assertEqual(
+            evaluation_path.read_bytes(),
+            original_evaluation,
+        )
+
+        self.assertEqual(
+            sorted(self.evaluation_directory.iterdir()),
+            original_files,
+        )
+
+    def test_report_deterministic_output(self):
+        self.successful_evaluation()
+
+        first = self.successful_report()
+        second = self.successful_report()
+
+        self.assertEqual(first, second)
 
 if __name__ == "__main__":
     unittest.main()
