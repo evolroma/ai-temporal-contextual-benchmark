@@ -1629,6 +1629,6 @@ class TestCategoryAggregation(unittest.TestCase):
         self.assertEqual(
             result["category"], self.category
         )
-        
+
 if __name__ == "__main__":
     unittest.main()
