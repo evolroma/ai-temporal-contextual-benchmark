@@ -26,8 +26,8 @@ from benchmark.evaluation_storage import (
     validate_evaluation_integrity,
     save_evaluation_record,
     load_evaluation_record,
+    load_evaluation_records,
 )
-
 
 class TestEvaluationStorage(unittest.TestCase):
 
@@ -369,6 +369,208 @@ class TestEvaluationStorage(unittest.TestCase):
 
         self.assertFalse(self.directory.exists())
 
+
+    def test_bulk_missing_directory(self):
+        self.assertFalse(self.directory.exists())
+
+        records = load_evaluation_records(
+            self.directory
+        )
+
+        self.assertEqual(records, [])
+        self.assertFalse(self.directory.exists())
+
+    def test_bulk_empty_directory(self):
+        self.directory.mkdir()
+
+        records = load_evaluation_records(
+            self.directory
+        )
+
+        self.assertEqual(records, [])
+
+    def test_bulk_single_evaluation(self):
+        self.save()
+
+        records = load_evaluation_records(
+            self.directory
+        )
+
+        self.assertEqual(
+            records,
+            [self.load()],
+        )
+
+    def test_bulk_multiple_evaluations(self):
+        first = self.record
+        second = self.build_record(
+            response="Second synthetic response."
+        )
+
+        self.save(first)
+        self.save(second)
+
+        records = load_evaluation_records(
+            self.directory
+        )
+
+        self.assertEqual(len(records), 2)
+
+        self.assertEqual(
+            {
+                record["evaluation_id"]
+                for record in records
+            },
+            {
+                first["evaluation_id"],
+                second["evaluation_id"],
+            },
+        )
+
+    def test_bulk_deterministic_order(self):
+        records = [
+            self.build_record()
+            for _ in range(3)
+        ]
+
+        ordered = sorted(
+            records,
+            key=lambda record: record["evaluation_id"],
+        )
+
+        for record in reversed(ordered):
+            self.save(record)
+
+        loaded = load_evaluation_records(
+            self.directory
+        )
+
+        self.assertEqual(
+            [
+                record["evaluation_id"]
+                for record in loaded
+            ],
+            [
+                record["evaluation_id"]
+                for record in ordered
+            ],
+        )
+
+    def test_bulk_corrupted_evaluation_rejected(self):
+        self.save(self.build_record())
+
+        def modify(record):
+            record["evaluation"]["percentage"] = 50.0
+
+        self.modify_stored_record(modify)
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Evaluation integrity check failed",
+        ):
+            load_evaluation_records(
+                self.directory
+            )
+
+    def test_bulk_malformed_json_rejected(self):
+        self.save()
+
+        path = self.directory / f"{uuid4()}.json"
+
+        path.write_text(
+            "{invalid json",
+            encoding="utf-8",
+        )
+
+        with self.assertRaises(json.JSONDecodeError):
+            load_evaluation_records(
+                self.directory
+            )
+
+    def test_bulk_invalid_filename_rejected(self):
+        self.save()
+
+        path = self.directory / "invalid-id.json"
+
+        path.write_text(
+            "{}",
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Invalid evaluation ID",
+        ):
+            load_evaluation_records(
+                self.directory
+            )
+
+    def test_bulk_unrelated_file_ignored(self):
+        self.save()
+
+        path = self.directory / "notes.txt"
+
+        path.write_text(
+            "Research notes.",
+            encoding="utf-8",
+        )
+
+        records = load_evaluation_records(
+            self.directory
+        )
+
+        self.assertEqual(
+            records,
+            [self.load()],
+        )
+
+    def test_bulk_json_directory_rejected(self):
+        self.save()
+
+        path = self.directory / f"{uuid4()}.json"
+        path.mkdir()
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Invalid evaluation file",
+        ):
+            load_evaluation_records(
+                self.directory
+            )
+
+    def test_bulk_symbolic_link_rejected(self):
+        original = self.save()
+
+        link = self.directory / f"{uuid4()}.json"
+        link.symlink_to(original)
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Invalid evaluation file",
+        ):
+            load_evaluation_records(
+                self.directory
+            )
+
+    def test_bulk_original_files_preserved(self):
+        self.save()
+        self.save(self.build_record())
+
+        original = {
+            path.name: path.read_bytes()
+            for path in self.directory.iterdir()
+        }
+
+        load_evaluation_records(
+            self.directory
+        )
+
+        current = {
+            path.name: path.read_bytes()
+            for path in self.directory.iterdir()
+        }
+
+        self.assertEqual(current, original)
 
 if __name__ == "__main__":
     unittest.main()

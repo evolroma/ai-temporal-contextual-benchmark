@@ -178,3 +178,38 @@ def load_evaluation_record(
         raise ValueError("Evaluation ID mismatch")
 
     return record
+
+def load_evaluation_records(
+    directory=DEFAULT_EVALUATION_DIRECTORY,
+):
+    """Retrieve all stored evaluations in deterministic order."""
+
+    directory = Path(directory)
+
+    try:
+        entries = list(directory.iterdir())
+    except FileNotFoundError:
+        return []
+
+    records = []
+
+    for path in sorted(
+        entries,
+        key=lambda entry: entry.name,
+    ):
+        if path.suffix != ".json":
+            continue
+
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(
+                f"Invalid evaluation file: {path.name}"
+            )
+
+        record = load_evaluation_record(
+            path.stem,
+            directory=directory,
+        )
+
+        records.append(record)
+
+    return records
