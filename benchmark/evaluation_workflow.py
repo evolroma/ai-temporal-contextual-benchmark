@@ -14,14 +14,12 @@ from benchmark.response_storage import (
 )
 
 
-def evaluate_response_record(
+def validate_response_context(
     scenario,
     dataset_version,
     response_record,
-    evaluator,
-    judgments,
 ):
-    """Evaluate a collected response with provenance checks."""
+    """Validate response integrity and scenario attribution."""
 
     validate_scenario(scenario)
     validate_response_integrity(response_record)
@@ -50,6 +48,24 @@ def evaluate_response_record(
     require_text(
         response_record.get("collection_method"),
         "collection method",
+    )
+
+    return True
+
+
+def evaluate_response_record(
+    scenario,
+    dataset_version,
+    response_record,
+    evaluator,
+    judgments,
+):
+    """Evaluate a collected response with provenance checks."""
+
+    validate_response_context(
+        scenario=scenario,
+        dataset_version=dataset_version,
+        response_record=response_record,
     )
 
     evaluation = build_evaluation_record(

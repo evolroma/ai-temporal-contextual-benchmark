@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 
 from pathlib import Path
 
@@ -17,17 +18,27 @@ from benchmark.response_collector import (
 from benchmark.response_storage import (
     DEFAULT_RESPONSE_DIRECTORY,
     save_response_record,
+    load_response_record,
 )
 
 
 from benchmark.evaluation_workflow import (
     evaluate_stored_response,
+    evaluate_response_record,
+    validate_response_context,
 )
 
 from benchmark.evaluation_storage import (
     DEFAULT_EVALUATION_DIRECTORY,
     save_evaluation_record,
 )
+
+
+from benchmark.interactive_evaluator import (
+    collect_interactive_judgments,
+)
+
+from benchmark.manual_evaluator import require_text
 
 
 def get_scenario(dataset, scenario_id):
@@ -98,6 +109,70 @@ def evaluate_response(args, dataset, scenario):
         evaluator=args.evaluator,
         judgments=judgments,
         directory=args.response_directory,
+    )
+
+    path = save_evaluation_record(
+        record,
+        directory=args.evaluation_directory,
+    )
+
+    return {
+        "evaluation_id": record["evaluation_id"],
+        "response_id": record["response_id"],
+        "percentage": record["evaluation"]["percentage"],
+        "path": str(path),
+    }
+
+
+def evaluate_interactively(args, dataset, scenario):
+    """Collect human judgments and preserve an evaluation."""
+
+    response_record = load_response_record(
+        args.response_id,
+        directory=args.response_directory,
+    )
+
+    validate_response_context(
+        scenario=scenario,
+        dataset_version=dataset["version"],
+        response_record=response_record,
+    )
+
+    require_text(args.evaluator, "evaluator")
+    require_text(response_record.get("model"), "model")
+
+    if response_record.get("model_input") != build_model_input(
+        scenario
+    ):
+        raise ValueError(
+            "Model input does not match benchmark prompt"
+        )
+
+    def terminal_input(prompt):
+        print(prompt, end="", file=sys.stderr, flush=True)
+        return input()
+
+    def terminal_output(message):
+        print(message, file=sys.stderr)
+
+    judgments = collect_interactive_judgments(
+        scenario=scenario,
+        model_input=response_record["model_input"],
+        response=response_record["response"],
+        evaluator=args.evaluator,
+        input_fn=terminal_input,
+        output_fn=terminal_output,
+    )
+
+    if judgments is None:
+        return None
+
+    record = evaluate_response_record(
+        scenario=scenario,
+        dataset_version=dataset["version"],
+        response_record=response_record,
+        evaluator=args.evaluator,
+        judgments=judgments,
     )
 
     path = save_evaluation_record(
@@ -184,9 +259,21 @@ def main():
         required=True,
     )
 
-    evaluate_parser.add_argument(
+    evaluation_method = (
+        evaluate_parser.add_mutually_exclusive_group(
+            required=True
+        )
+    )
+
+    evaluation_method.add_argument(
         "--judgments-file",
-        required=True,
+        help="Read judgments from a JSON file",
+    )
+
+    evaluation_method.add_argument(
+        "--interactive",
+        action="store_true",
+        help="Collect judgments interactively",
     )
 
     evaluate_parser.add_argument(
@@ -231,11 +318,22 @@ def main():
 
         elif args.command == "evaluate":
 
-            result = evaluate_response(
-                args,
-                dataset,
-                scenario,
-            )
+            if args.interactive:
+                result = evaluate_interactively(
+                    args,
+                    dataset,
+                    scenario,
+                )
+
+                if result is None:
+                    return
+
+            else:
+                result = evaluate_response(
+                    args,
+                    dataset,
+                    scenario,
+                )
 
             print(
                 json.dumps(
