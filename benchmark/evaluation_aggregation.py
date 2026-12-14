@@ -15,6 +15,15 @@ from benchmark.evaluation_validation import (
     validate_evaluation_semantics,
 )
 
+from benchmark.scoring import (
+    CATEGORY_WEIGHTS,
+    calculate_weighted_score,
+)
+
+from benchmark.scoring import (
+    CATEGORY_WEIGHTS,
+    calculate_weighted_score,
+)
 
 RESPONSE_CONTEXT_FIELDS = (
     "response_id",
@@ -518,4 +527,244 @@ def aggregate_category_evaluations(
             for result in scenario_results
         ),
         "scenarios": scenario_results,
+    }
+
+def aggregate_model_evaluations(
+    records,
+    scenarios,
+    dataset_version,
+):
+    """Aggregate model performance across all categories."""
+
+    require_text(dataset_version, "dataset_version")
+
+    if not isinstance(scenarios, list) or not scenarios:
+        raise ValueError(
+            "Scenarios must be a nonempty list"
+        )
+
+    if not isinstance(records, list) or not records:
+        raise ValueError(
+            "Evaluations must be a nonempty list"
+        )
+
+    scenario_map = {}
+
+    for scenario in scenarios:
+        validate_scenario(scenario)
+
+        scenario_id = scenario["id"]
+
+        if scenario_id in scenario_map:
+            raise ValueError("Duplicate scenario ID")
+
+        scenario_map[scenario_id] = scenario
+
+    dataset_categories = {
+        scenario["category"]
+        for scenario in scenarios
+    }
+
+    if dataset_categories != set(CATEGORY_WEIGHTS):
+        raise ValueError(
+            "Dataset must represent all five categories"
+        )
+
+    grouped = {
+        category: []
+        for category in CATEGORY_WEIGHTS
+    }
+
+    evaluation_ids = set()
+    response_scenarios = {}
+    reference = None
+
+    for record in records:
+        if not isinstance(record, dict):
+            raise ValueError(
+                "Invalid evaluation record"
+            )
+
+        scenario_id = record.get("scenario_id")
+
+        if (
+            not isinstance(scenario_id, str)
+            or scenario_id not in scenario_map
+        ):
+            raise ValueError(
+                "Evaluation references unknown scenario"
+            )
+
+        scenario = scenario_map[scenario_id]
+
+        validate_evaluation_semantics(
+            record=record,
+            scenario=scenario,
+            dataset_version=dataset_version,
+        )
+
+        evaluation_id = record["evaluation_id"]
+        response_id = record["response_id"]
+
+        if evaluation_id in evaluation_ids:
+            raise ValueError(
+                "Duplicate evaluation ID"
+            )
+
+        evaluation_ids.add(evaluation_id)
+
+        if response_id in response_scenarios:
+            if (
+                response_scenarios[response_id]
+                != scenario_id
+            ):
+                raise ValueError(
+                    "Response ID shared across scenarios"
+                )
+
+        response_scenarios[response_id] = scenario_id
+
+        if reference is None:
+            reference = record
+        else:
+            for field in (
+                "model",
+                "collection_method",
+                "execution_settings",
+            ):
+                if (
+                    record.get(field)
+                    != reference.get(field)
+                ):
+                    raise ValueError(
+                        f"Model context mismatch: {field}"
+                    )
+
+        grouped[scenario["category"]].append(record)
+
+    category_results = [
+        aggregate_category_evaluations(
+            records=grouped[category],
+            scenarios=scenarios,
+            dataset_version=dataset_version,
+            category=category,
+        )
+        for category in sorted(CATEGORY_WEIGHTS)
+    ]
+
+    expected_ids = sorted(scenario_map)
+
+    evaluated_ids = sorted(
+        set(response_scenarios.values())
+    )
+
+    missing_ids = sorted(
+        set(expected_ids) - set(evaluated_ids)
+    )
+
+    expected_count = len(expected_ids)
+    evaluated_count = len(evaluated_ids)
+
+    coverage_complete = not missing_ids
+
+    category_scores = {
+        result["category"]: result["mean_percentage"]
+        for result in category_results
+    }
+
+    represented_categories = sorted(
+        result["category"]
+        for result in category_results
+        if result["evaluated_scenario_count"] > 0
+    )
+
+    complete_categories = sorted(
+        result["category"]
+        for result in category_results
+        if result["coverage_complete"]
+    )
+
+    missing_categories = sorted(
+        set(CATEGORY_WEIGHTS)
+        - set(represented_categories)
+    )
+
+    incomplete_categories = sorted(
+        set(CATEGORY_WEIGHTS)
+        - set(complete_categories)
+    )
+
+    weighted_score = None
+
+    if coverage_complete:
+        weighted_score = calculate_weighted_score(
+            category_scores
+        )
+
+    return {
+        "benchmark": "ATCRB",
+        "mode": "manual",
+        "aggregation_level": "model",
+        "dataset_version": dataset_version,
+        "model": reference["model"],
+        "collection_method": reference[
+            "collection_method"
+        ],
+        "execution_settings": deepcopy(
+            reference.get("execution_settings")
+        ),
+        "weighting_method": "weighted_category",
+        "category_weights": dict(CATEGORY_WEIGHTS),
+        "category_scores": category_scores,
+        "weighted_score": weighted_score,
+        "score_status": (
+            "complete"
+            if coverage_complete
+            else "incomplete_coverage"
+        ),
+        "expected_category_count": len(
+            CATEGORY_WEIGHTS
+        ),
+        "represented_category_count": len(
+            represented_categories
+        ),
+        "complete_category_count": len(
+            complete_categories
+        ),
+        "represented_categories": (
+            represented_categories
+        ),
+        "complete_categories": complete_categories,
+        "missing_categories": missing_categories,
+        "incomplete_categories": (
+            incomplete_categories
+        ),
+        "expected_scenario_count": expected_count,
+        "evaluated_scenario_count": evaluated_count,
+        "missing_scenario_count": len(missing_ids),
+        "expected_scenario_ids": expected_ids,
+        "evaluated_scenario_ids": evaluated_ids,
+        "missing_scenario_ids": missing_ids,
+        "coverage_percentage": round(
+            evaluated_count / expected_count * 100,
+            2,
+        ),
+        "coverage_complete": coverage_complete,
+        "response_count": len(response_scenarios),
+        "response_ids": sorted(response_scenarios),
+        "evaluation_count": len(evaluation_ids),
+        "evaluation_ids": sorted(evaluation_ids),
+        "agreement_assessable_response_count": sum(
+            result["agreement_assessable_response_count"]
+            for result in category_results
+        ),
+        "agreement_unassessable_response_count": sum(
+            result["agreement_unassessable_response_count"]
+            for result in category_results
+        ),
+        "responses_with_disagreement": sum(
+            result["responses_with_disagreement"]
+            for result in category_results
+        ),
+        "categories": category_results,
     }
