@@ -23,6 +23,7 @@ from benchmark.evaluation_storage import (
 
 from benchmark.evaluation_aggregation import (
     aggregate_response_evaluations,
+    aggregate_scenario_evaluations,
 )
 
 
@@ -474,6 +475,530 @@ class TestEvaluationAggregation(unittest.TestCase):
         self.assertEqual(
             result["disagreement_count"], 2
         )
+
+
+    def build_alternative_response(
+        self,
+        response="Alternative synthetic response.",
+        model="test-model",
+        collection_method="test_fixture",
+        execution_settings=None,
+    ):
+        return build_response_record(
+            scenario=self.scenario,
+            dataset_version=self.dataset_version,
+            model=model,
+            model_input=build_model_input(
+                self.scenario
+            ),
+            response=response,
+            collection_method=collection_method,
+            execution_settings=execution_settings,
+        )
+
+    def aggregate_scenario(self, records):
+        return aggregate_scenario_evaluations(
+            records=records,
+            scenario=self.scenario,
+            dataset_version=self.dataset_version,
+        )
+
+    def test_scenario_single_response(self):
+        result = self.aggregate_scenario([
+            self.build_record(score=0.5)
+        ])
+
+        self.assertEqual(
+            result["response_count"], 1
+        )
+
+        self.assertEqual(
+            result["mean_percentage"], 50.0
+        )
+
+    def test_scenario_multiple_responses(self):
+        other = self.build_alternative_response()
+
+        result = self.aggregate_scenario([
+            self.build_record(score=1.0),
+            self.build_record(
+                score=0.5,
+                response_record=other,
+            ),
+        ])
+
+        self.assertEqual(
+            result["response_count"], 2
+        )
+
+        self.assertEqual(
+            result["mean_percentage"], 75.0
+        )
+
+    def test_scenario_equal_response_weighting(self):
+        other = self.build_alternative_response()
+
+        records = [
+            self.build_record("evaluator-a", 1.0),
+            self.build_record("evaluator-b", 1.0),
+        ]
+
+        for index in range(8):
+            records.append(
+                self.build_record(
+                    evaluator=f"evaluator-{index}",
+                    score=0.5,
+                    response_record=other,
+                )
+            )
+
+        result = self.aggregate_scenario(records)
+
+        self.assertEqual(
+            result["response_count"], 2
+        )
+
+        self.assertEqual(
+            result["evaluation_count"], 10
+        )
+
+        self.assertEqual(
+            result["mean_percentage"], 75.0
+        )
+
+    def test_scenario_evaluator_count_invariance(self):
+        other = self.build_alternative_response()
+
+        records = [
+            self.build_record(score=1.0),
+            self.build_record(
+                score=0.5,
+                response_record=other,
+            ),
+        ]
+
+        original = self.aggregate_scenario(records)
+
+        records.append(
+            self.build_record(
+                evaluator="evaluator-b",
+                score=0.5,
+                response_record=other,
+            )
+        )
+
+        expanded = self.aggregate_scenario(records)
+
+        self.assertEqual(
+            original["mean_percentage"],
+            expanded["mean_percentage"],
+        )
+
+    def test_scenario_duplicate_evaluation(self):
+        record = self.build_record()
+
+        with self.assertRaises(ValueError):
+            self.aggregate_scenario([
+                record, record
+            ])
+
+    def test_scenario_duplicate_id_across_responses(self):
+        other = self.build_alternative_response()
+
+        first = self.build_record()
+
+        second = self.build_record(
+            response_record=other
+        )
+
+        second["evaluation_id"] = (
+            first["evaluation_id"]
+        )
+
+        self.refresh_hash(second)
+
+        with self.assertRaises(ValueError):
+            self.aggregate_scenario([
+                first, second
+            ])
+
+    def test_scenario_different_models(self):
+        other = self.build_alternative_response(
+            model="different-model"
+        )
+
+        with self.assertRaises(ValueError):
+            self.aggregate_scenario([
+                self.build_record(),
+                self.build_record(
+                    response_record=other
+                ),
+            ])
+
+    def test_scenario_different_scenario_ids(self):
+        record = self.build_record()
+
+        record["scenario_id"] = "invalid-scenario"
+
+        self.refresh_hash(record)
+
+        with self.assertRaises(ValueError):
+            self.aggregate_scenario([record])
+
+    def test_scenario_different_dataset_versions(self):
+        record = self.build_record()
+
+        record["dataset_version"] = (
+            "different-version"
+        )
+
+        self.refresh_hash(record)
+
+        with self.assertRaises(ValueError):
+            self.aggregate_scenario([record])
+
+    def test_scenario_execution_settings_mismatch(self):
+        other = self.build_alternative_response(
+            execution_settings={
+                "temperature": 0.9
+            }
+        )
+
+        with self.assertRaises(ValueError):
+            self.aggregate_scenario([
+                self.build_record(),
+                self.build_record(
+                    response_record=other
+                ),
+            ])
+
+    def test_scenario_collection_method_mismatch(self):
+        other = self.build_alternative_response(
+            collection_method="alternative_fixture"
+        )
+
+        with self.assertRaises(ValueError):
+            self.aggregate_scenario([
+                self.build_record(),
+                self.build_record(
+                    response_record=other
+                ),
+            ])
+
+    def test_scenario_invalid_integrity_hash(self):
+        record = self.build_record()
+
+        record["evaluation_hash"] = "0" * 64
+
+        with self.assertRaises(ValueError):
+            self.aggregate_scenario([record])
+
+    def test_scenario_semantically_invalid_record(self):
+        record = self.build_record(score=0.5)
+
+        record["evaluation"]["percentage"] = 100.0
+
+        self.refresh_hash(record)
+
+        with self.assertRaises(ValueError):
+            self.aggregate_scenario([record])
+
+    def test_scenario_empty_collection(self):
+        with self.assertRaises(ValueError):
+            self.aggregate_scenario([])
+
+    def test_scenario_invalid_collection(self):
+        for records in (None, {}, "invalid"):
+            with self.subTest(records=records):
+                with self.assertRaises(ValueError):
+                    self.aggregate_scenario(records)
+
+    def test_scenario_score_boundaries(self):
+        other = self.build_alternative_response()
+
+        result = self.aggregate_scenario([
+            self.build_record(score=1.0),
+            self.build_record(
+                score=0.0,
+                response_record=other,
+            ),
+        ])
+
+        self.assertEqual(
+            result["mean_percentage"], 50.0
+        )
+
+        self.assertEqual(
+            result["minimum_percentage"], 0.0
+        )
+
+        self.assertEqual(
+            result["maximum_percentage"], 100.0
+        )
+
+        self.assertEqual(
+            result["percentage_range"], 100.0
+        )
+
+    def test_scenario_deterministic_ordering(self):
+        other = self.build_alternative_response()
+
+        records = [
+            self.build_record("evaluator-a", 1.0),
+            self.build_record("evaluator-b", 0.5),
+            self.build_record(
+                score=0.0,
+                response_record=other,
+            ),
+        ]
+
+        self.assertEqual(
+            self.aggregate_scenario(records),
+            self.aggregate_scenario(
+                list(reversed(records))
+            ),
+        )
+
+    def test_scenario_original_records_preserved(self):
+        other = self.build_alternative_response()
+
+        records = [
+            self.build_record(),
+            self.build_record(
+                response_record=other
+            ),
+        ]
+
+        original = copy.deepcopy(records)
+
+        self.aggregate_scenario(records)
+
+        self.assertEqual(records, original)
+
+
+
+    def test_scenario_response_variability(self):
+        other = self.build_alternative_response()
+
+        result = self.aggregate_scenario([
+            self.build_record(score=1.0),
+            self.build_record(
+                score=0.5,
+                response_record=other,
+            ),
+        ])
+
+        self.assertTrue(
+            result["variability_assessable"]
+        )
+
+        self.assertEqual(
+            result["mean_percentage"], 75.0
+        )
+
+        self.assertEqual(
+            result["population_standard_deviation"],
+            25.0,
+        )
+
+    def test_scenario_consistent_responses(self):
+        other = self.build_alternative_response()
+
+        result = self.aggregate_scenario([
+            self.build_record(score=0.5),
+            self.build_record(
+                score=0.5,
+                response_record=other,
+            ),
+        ])
+
+        self.assertTrue(
+            result["variability_assessable"]
+        )
+
+        self.assertEqual(
+            result["population_standard_deviation"],
+            0.0,
+        )
+
+    def test_scenario_single_response_variability(self):
+        result = self.aggregate_scenario([
+            self.build_record(score=1.0)
+        ])
+
+        self.assertFalse(
+            result["variability_assessable"]
+        )
+
+        self.assertEqual(
+            result["population_standard_deviation"],
+            0.0,
+        )
+
+    def test_scenario_disagreement_preserved(self):
+        result = self.aggregate_scenario([
+            self.build_record("evaluator-a", 1.0),
+            self.build_record("evaluator-b", 0.0),
+        ])
+
+        self.assertEqual(
+            result["mean_percentage"], 50.0
+        )
+
+        self.assertEqual(
+            result["responses_with_disagreement"],
+            1,
+        )
+
+        self.assertEqual(
+            result["mean_agreement_percentage"],
+            0.0,
+        )
+
+        response = result["responses"][0]
+
+        self.assertEqual(
+            response["disagreement_count"],
+            len(self.scenario["rubric"]),
+        )
+
+        for criterion in response["criteria"]:
+            self.assertFalse(
+                criterion["unanimous"]
+            )
+
+            self.assertEqual(
+                len(criterion["judgments"]), 2
+            )
+
+            self.assertEqual(
+                {
+                    judgment["score"]
+                    for judgment in criterion["judgments"]
+                },
+                {0.0, 1.0},
+            )
+
+    def test_scenario_agreement_excludes_unassessable(self):
+        other = self.build_alternative_response()
+
+        result = self.aggregate_scenario([
+            self.build_record("evaluator-a", 1.0),
+            self.build_record("evaluator-b", 0.0),
+            self.build_record(
+                score=1.0,
+                response_record=other,
+            ),
+        ])
+
+        self.assertEqual(
+            result[
+                "agreement_assessable_response_count"
+            ],
+            1,
+        )
+
+        self.assertEqual(
+            result[
+                "agreement_unassessable_response_count"
+            ],
+            1,
+        )
+
+        self.assertEqual(
+            result["mean_agreement_percentage"],
+            0.0,
+        )
+
+    def test_scenario_agreement_unassessable(self):
+        other = self.build_alternative_response()
+
+        result = self.aggregate_scenario([
+            self.build_record(),
+            self.build_record(
+                response_record=other
+            ),
+        ])
+
+        self.assertEqual(
+            result[
+                "agreement_assessable_response_count"
+            ],
+            0,
+        )
+
+        self.assertEqual(
+            result[
+                "agreement_unassessable_response_count"
+            ],
+            2,
+        )
+
+        self.assertIsNone(
+            result["mean_agreement_percentage"]
+        )
+
+    def test_scenario_response_attribution(self):
+        other = self.build_alternative_response()
+
+        records = [
+            self.build_record("evaluator-a", 1.0),
+            self.build_record("evaluator-b", 0.5),
+            self.build_record(
+                response_record=other
+            ),
+        ]
+
+        result = self.aggregate_scenario(records)
+
+        self.assertEqual(
+            result["response_ids"],
+            sorted({
+                record["response_id"]
+                for record in records
+            }),
+        )
+
+        self.assertEqual(
+            result["evaluation_ids"],
+            sorted(
+                record["evaluation_id"]
+                for record in records
+            ),
+        )
+
+        for response in result["responses"]:
+            expected_ids = sorted(
+                record["evaluation_id"]
+                for record in records
+                if record["response_id"]
+                == response["response_id"]
+            )
+
+            self.assertEqual(
+                response["evaluation_ids"],
+                expected_ids,
+            )
+
+    def test_scenario_weighting_attribution(self):
+        result = self.aggregate_scenario([
+            self.build_record()
+        ])
+
+        self.assertEqual(
+            result["weighting_method"],
+            "equal_response",
+        )
+
+        self.assertEqual(
+            result["aggregation_level"],
+            "scenario",
+        )
+
+        self.assertEqual(
+            result["mode"], "manual"
+        )
+
 
 
 if __name__ == "__main__":

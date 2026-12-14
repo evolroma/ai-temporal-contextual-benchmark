@@ -179,3 +179,149 @@ def aggregate_response_evaluations(
         "agreement_percentage": agreement_percentage,
         "criteria": criterion_results,
     }
+
+
+SCENARIO_CONTEXT_FIELDS = (
+    "scenario_id",
+    "scenario_hash",
+    "dataset_version",
+    "category",
+    "difficulty",
+    "model",
+    "model_input",
+    "collection_method",
+    "execution_settings",
+)
+
+
+def aggregate_scenario_evaluations(
+    records,
+    scenario,
+    dataset_version,
+):
+    """Aggregate independently collected responses."""
+
+    if not isinstance(records, list) or not records:
+        raise ValueError(
+            "Evaluations must be a nonempty list"
+        )
+
+    evaluation_ids = set()
+    grouped = {}
+
+    for record in records:
+        validate_evaluation_semantics(
+            record=record,
+            scenario=scenario,
+            dataset_version=dataset_version,
+        )
+
+        evaluation_id = record["evaluation_id"]
+
+        if evaluation_id in evaluation_ids:
+            raise ValueError(
+                "Duplicate evaluation ID"
+            )
+
+        evaluation_ids.add(evaluation_id)
+
+        response_id = record["response_id"]
+
+        grouped.setdefault(
+            response_id, []
+        ).append(record)
+
+    reference = records[0]
+
+    for record in records[1:]:
+        for field in SCENARIO_CONTEXT_FIELDS:
+            if record.get(field) != reference.get(field):
+                raise ValueError(
+                    f"Scenario context mismatch: {field}"
+                )
+
+    responses = [
+        aggregate_response_evaluations(
+            records=grouped[response_id],
+            scenario=scenario,
+            dataset_version=dataset_version,
+        )
+        for response_id in sorted(grouped)
+    ]
+
+    percentages = [
+        response["mean_percentage"]
+        for response in responses
+    ]
+
+    assessable = [
+        response
+        for response in responses
+        if response["agreement_assessable"]
+    ]
+
+    disagreement_responses = [
+        response
+        for response in assessable
+        if response["disagreement_count"] > 0
+    ]
+
+    agreement_percentage = None
+
+    if assessable:
+        agreement_percentage = round(
+            mean([
+                response["agreement_percentage"]
+                for response in assessable
+            ]),
+            2,
+        )
+
+    return {
+        "benchmark": "ATCRB",
+        "mode": "manual",
+        "aggregation_level": "scenario",
+        "dataset_version": dataset_version,
+        "scenario_id": reference["scenario_id"],
+        "scenario_hash": reference["scenario_hash"],
+        "category": reference["category"],
+        "difficulty": reference["difficulty"],
+        "model": reference["model"],
+        "collection_method": reference[
+            "collection_method"
+        ],
+        "execution_settings": reference.get(
+            "execution_settings"
+        ),
+        "weighting_method": "equal_response",
+        "response_count": len(responses),
+        "evaluation_count": len(evaluation_ids),
+        "response_ids": sorted(grouped),
+        "evaluation_ids": sorted(evaluation_ids),
+        "mean_percentage": round(
+            mean(percentages), 2
+        ),
+        "minimum_percentage": min(percentages),
+        "maximum_percentage": max(percentages),
+        "percentage_range": round(
+            max(percentages) - min(percentages),
+            2,
+        ),
+        "population_standard_deviation": round(
+            pstdev(percentages), 4
+        ),
+        "variability_assessable": len(responses) >= 2,
+        "agreement_assessable_response_count": (
+            len(assessable)
+        ),
+        "agreement_unassessable_response_count": (
+            len(responses) - len(assessable)
+        ),
+        "responses_with_disagreement": (
+            len(disagreement_responses)
+        ),
+        "mean_agreement_percentage": (
+            agreement_percentage
+        ),
+        "responses": responses,
+    }
