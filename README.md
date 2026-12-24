@@ -139,10 +139,15 @@ ai-temporal-contextual-benchmark/
 └── README.md
 ```
 
+
 ## Current Development Status
 
 | Component | Status |
 | --- | --- |
+| Dataset version | 0.2.0 |
+| Evaluation scenarios | 8 |
+| Individual scoring criteria | 34 |
+| Reasoning categories | 5 |
 | Structured benchmark dataset | Implemented |
 | Weighted scoring framework | Implemented |
 | Simulated evaluation pipeline | Implemented |
@@ -157,7 +162,9 @@ ai-temporal-contextual-benchmark/
 | Controlled experimental methodology | Planned |
 | Independent scientific validation | Pending |
 
-The automated test count was verified on December 24, 2026.
+Dataset statistics and automated test results were
+verified on December 24, 2026.
+
 
 ## Getting Started
 
